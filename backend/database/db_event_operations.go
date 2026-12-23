@@ -65,7 +65,6 @@ func (repo *EventRepository) GetManyByParams(ctx context.Context, p EventParams)
 	if len(sets) == 0 {
 		query = "SELECT * FROM events"
 	} else {
-		args = append(args)
 		query = fmt.Sprintf(
 			"SELECT * FROM events WHERE %s",
 			strings.Join(sets, " AND "),
@@ -89,9 +88,11 @@ func (repo *EventRepository) GetManyByParams(ctx context.Context, p EventParams)
 }
 
 func (repo *EventRepository) Create(ctx context.Context, e Event) (Event, error) {
-	_, err := repo.Db.Exec(ctx, "INSERT INTO events (name, start_at, end_at, repeat, child_id) VALUES ($1, $2, $3, $4, $5)", e.Name, e.StartAt, e.EndAt, e.Repeat, e.ChildID)
+	if _, err := repo.Db.Exec(ctx, "INSERT INTO events (name, start_at, end_at, repeat, child_id) VALUES ($1, $2, $3, $4, $5)", e.Name, e.StartAt, e.EndAt, e.Repeat, e.ChildID); err != nil {
+		return Event{}, err
+	}
 	event := Event{}
-	err = repo.Db.QueryRow(ctx, "SELECT * FROM events WHERE name = $1 AND child_id = $2 AND start_at = $3", e.Name, e.ChildID, e.StartAt).Scan(&event.ID, &event.Name, &event.StartAt, &event.EndAt, &event.Repeat, &event.ChildID)
+	err := repo.Db.QueryRow(ctx, "SELECT * FROM events WHERE name = $1 AND child_id = $2 AND start_at = $3", e.Name, e.ChildID, e.StartAt).Scan(&event.ID, &event.Name, &event.StartAt, &event.EndAt, &event.Repeat, &event.ChildID)
 	if err != nil {
 		return Event{}, err
 	}

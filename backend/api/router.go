@@ -16,6 +16,7 @@ func NewRouter(h *Handler, logger *slog.Logger) http.Handler {
 	r.Use(recoverer(logger))
 	r.Route("/api/v1", func(r chi.Router) {
 		// users
+		r.Get("/users", h.GetUsers)
 		r.Get("/users/{id}", h.GetUser)
 		r.Post("/users", h.CreateUser)
 		r.Patch("/users/{id}", h.UpdateUser)
@@ -26,6 +27,12 @@ func NewRouter(h *Handler, logger *slog.Logger) http.Handler {
 		r.Post("/children", h.CreateChild)
 		r.Patch("/children/{id}", h.UpdateChild)
 		r.Delete("/children/{id}", h.DeleteChild)
+		// families
+		r.Get("/families", h.GetFamilies)
+		r.Get("/families/{id}", h.GetFamily)
+		r.Post("/families", h.CreateFamily)
+		r.Patch("/families/{id}", h.UpdateFamily)
+		r.Delete("/families/{id}", h.DeleteFamily)
 		// events
 		r.Get("/events", h.GetEvents)
 		r.Get("/events/{id}", h.GetEvent)

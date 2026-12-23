@@ -5,7 +5,6 @@ import (
 	"FSchedule/database"
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -19,8 +18,7 @@ import (
 
 func main() {
 	// database
-	connStr := os.Getenv("DATABASEq_URL")
-	fmt.Println(connStr)
+	connStr := os.Getenv("DATABASE_URL")
 	if connStr == "" {
 		connStr = "postgres://go_user:machine_banana@localhost:5432/f_schedule"
 	}
@@ -42,8 +40,12 @@ func main() {
 	router := api.NewRouter(handler, logger)
 	// app
 
+	port := os.Getenv("APP_PORT")
+	if port == "" {
+		port = "8080"
+	}
 	srv := &http.Server{
-		Addr:              ":8080",
+		Addr:              ":" + port,
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,

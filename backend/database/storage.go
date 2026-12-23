@@ -6,6 +6,7 @@ type Storage struct {
 	Users    *UserRepository
 	Children *ChildRepository
 	Events   *EventRepository
+	Families *FamilyRepository
 }
 
 func NewStorage(pool *pgxpool.Pool) *Storage {
@@ -13,5 +14,6 @@ func NewStorage(pool *pgxpool.Pool) *Storage {
 		Users:    &UserRepository{pool},
 		Children: &ChildRepository{pool},
 		Events:   &EventRepository{pool},
+		Families: &FamilyRepository{pool},
 	}
 }

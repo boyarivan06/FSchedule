@@ -5,39 +5,63 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
+
+func (h *Handler) GetUsers(w http.ResponseWriter, r *http.Request) {
+	var params database.UserParams
+	q := r.URL.Query()
+	if q.Has("username") {
+		params.UserName = new(q.Get("username"))
+	}
+
+	users, err := h.store.Users.GetManyByParams(r.Context(), params)
+	if err != nil {
+		h.logger.Error("error getting users", "err", err)
+		writeError(w, http.StatusInternalServerError, "error getting users")
+		return
+	}
+	writeJSON(w, http.StatusOK, users)
+}
 
 func (h *Handler) GetUser(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
 	var id int
 	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
 		h.logger.Error("no id given in Get User", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
 	u, err := h.store.Users.GetById(r.Context(), id)
 	if err != nil {
 		h.logger.Error("user not found", "err", err)
+		writeError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	writeJSON(w, 200, u)
+	writeJSON(w, http.StatusOK, u)
 }
 
 func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
-	var user database.User
-	q := r.URL.Query()
-	if q.Has("username") {
-		user.Username = q.Get("username")
-		if _, err0 := h.store.Users.GetByUsername(r.Context(), user.Username); err0 == nil {
-			writeError(w, http.StatusConflict, "such user is already created")
-			return
+	username := strings.TrimSpace(r.URL.Query().Get("username"))
+	if username == "" {
+		// Поддерживаем и JSON-тело {"username": "..."} (как описано в api.yml).
+		var input database.User
+		if err := json.NewDecoder(r.Body).Decode(&input); err == nil {
+			username = strings.TrimSpace(input.Username)
 		}
-	} else {
-		writeError(w, http.StatusBadRequest, "name is required")
+	}
+	if username == "" {
+		writeError(w, http.StatusBadRequest, "username is required")
 		return
 	}
-	user, err := h.store.Users.Create(r.Context(), user)
+	if _, err := h.store.Users.GetByUsername(r.Context(), username); err == nil {
+		writeError(w, http.StatusConflict, "such user is already created")
+		return
+	}
+
+	user, err := h.store.Users.Create(r.Context(), database.User{Username: username})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "error creating user")
 		return
@@ -56,17 +80,18 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	var id int
 	if _, err = fmt.Sscanf(idStr, "%d", &id); err != nil {
 		h.logger.Error("no id given in Update User", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
-	var u database.User
-	u, err = h.store.Users.GetById(r.Context(), id)
+	u, err := h.store.Users.GetById(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "no such user")
 		return
 	}
 	if params.UserName != nil {
-		if _, err0 := h.store.Users.GetByUsername(r.Context(), *params.UserName); err0 == nil {
+		if existing, err0 := h.store.Users.GetByUsername(r.Context(), *params.UserName); err0 == nil && existing.ID != u.ID {
 			writeError(w, http.StatusBadRequest, "user exists")
+			return
 		}
 	}
 
@@ -75,7 +100,7 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "error updating user")
 		return
 	}
-	writeResponse(w, http.StatusCreated)
+	writeResponse(w, http.StatusOK)
 }
 
 func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
@@ -83,17 +108,17 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	var id int
 	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
 		h.logger.Error("no id given in delete user", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
-	var _, err = h.store.Users.GetById(r.Context(), id)
-	if err != nil {
+	if _, err := h.store.Users.GetById(r.Context(), id); err != nil {
 		writeError(w, http.StatusNotFound, "no such user")
 		return
 	}
-	err = h.store.Users.Delete(r.Context(), int64(id))
+	err := h.store.Users.Delete(r.Context(), int64(id))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "error deleting user")
 		return
 	}
-	writeResponse(w, http.StatusOK)
+	writeNoContent(w)
 }

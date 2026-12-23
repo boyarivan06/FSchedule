@@ -36,10 +36,18 @@ func writeNoContent(w http.ResponseWriter) {
 }
 
 type Handler struct {
-	store  *database.Storage
+	store  *dataStore
 	logger *slog.Logger
 }
 
-func NewHandler(store *database.Storage, logger *slog.Logger) *Handler {
-	return &Handler{store: store, logger: logger}
+func NewHandler(storage *database.Storage, logger *slog.Logger) *Handler {
+	return &Handler{
+		store: &dataStore{
+			Users:    storage.Users,
+			Children: storage.Children,
+			Events:   storage.Events,
+			Families: storage.Families,
+		},
+		logger: logger,
+	}
 }

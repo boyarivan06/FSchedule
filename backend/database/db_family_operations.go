@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -15,44 +14,39 @@ type FamilyRepository struct {
 }
 type FamilyParams struct {
 	Name    *string `database:"name" json:"name"`
-	AdminId *int64  `database:"user_id" json:"user_id"`
+	AdminId *int64  `database:"admin_id" json:"admin_id"`
 }
 
+const familyColumns = "id, COALESCE(name, '') AS name, COALESCE(admin_id, 0) AS admin_id"
+
 func (repo *FamilyRepository) GetById(ctx context.Context, id int) (Family, error) {
-	var e Family
-	err := repo.Db.QueryRow(ctx, "SELECT * FROM families WHERE id = $1", id).Scan(&e.ID, &e.Name, &e.AdminID)
-	return e, err
+	var f Family
+	err := repo.Db.QueryRow(ctx, "SELECT "+familyColumns+" FROM families WHERE id = $1", id).Scan(&f.ID, &f.Name, &f.AdminID)
+	return f, err
 }
 
 func (repo *FamilyRepository) GetManyByParams(ctx context.Context, p FamilyParams) ([]Family, error) {
-	var families []Family
-	var rows pgx.Rows
-	var err error
 	sets, args := prepareFamilyParams(p)
-	var query string
-	if len(sets) == 0 {
-		query = "SELECT * FROM families"
-	} else {
-		args = append(args)
-		query = fmt.Sprintf(
-			"SELECT * FROM families WHERE %s",
-			strings.Join(sets, " AND "),
-		)
+	query := "SELECT " + familyColumns + " FROM families"
+	if len(sets) > 0 {
+		query += " WHERE " + strings.Join(sets, " AND ")
 	}
-	rows, err = repo.Db.Query(ctx, query, args...)
+
+	rows, err := repo.Db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+
+	families := make([]Family, 0)
 	for rows.Next() {
 		var f Family
-		err = rows.Scan(&f.ID, &f.Name, &f.AdminID)
-		if err != nil {
+		if err := rows.Scan(&f.ID, &f.Name, &f.AdminID); err != nil {
 			return nil, err
 		}
 		families = append(families, f)
 	}
-	return families, err
+	return families, rows.Err()
 }
 
 func prepareFamilyParams(p FamilyParams) ([]string, []any) {
@@ -76,13 +70,15 @@ func prepareFamilyParams(p FamilyParams) ([]string, []any) {
 }
 
 func (repo *FamilyRepository) Create(ctx context.Context, f Family) (Family, error) {
-	_, err := repo.Db.Exec(ctx, "INSERT INTO families (name, admin_id) VALUES ($1, $2)", f.Name, f.AdminID)
-	family := Family{}
-	err = repo.Db.QueryRow(ctx, "SELECT * FROM families WHERE name = $1 AND admin_id = $2", f.Name, f.AdminID).Scan(&family.ID, &family.Name, &family.AdminID)
+	var family Family
+	err := repo.Db.QueryRow(ctx,
+		"INSERT INTO families (name, admin_id) VALUES ($1, $2) RETURNING id, COALESCE(name, ''), COALESCE(admin_id, 0)",
+		f.Name, f.AdminID,
+	).Scan(&family.ID, &family.Name, &family.AdminID)
 	if err != nil {
 		return Family{}, err
 	}
-	return family, err
+	return family, nil
 }
 
 func (repo *FamilyRepository) Update(ctx context.Context, id int64, p FamilyParams) error {

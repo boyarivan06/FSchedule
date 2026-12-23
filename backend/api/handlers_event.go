@@ -55,12 +55,6 @@ func (h *Handler) GetEvents(w http.ResponseWriter, r *http.Request) {
 		params.ChildID = new(v)
 	}
 
-	if params.Name == nil && params.StartAt == nil && params.EndAt == nil &&
-		params.Repeat == nil && params.ChildID == nil {
-		http.Error(w, "nothing to update", http.StatusBadRequest)
-		return
-	}
-
 	events, err := h.store.Events.GetManyByParams(r.Context(),
 		params)
 	if err != nil {
@@ -75,11 +69,13 @@ func (h *Handler) GetEvent(w http.ResponseWriter, r *http.Request) {
 	var id int
 	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
 		h.logger.Error("no id given in get event", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid event id")
 		return
 	}
 	event, err := h.store.Events.GetById(r.Context(), id)
 	if err != nil {
 		h.logger.Error("event not found", "err", err)
+		writeError(w, http.StatusNotFound, "event not found")
 		return
 	}
 	writeJSON(w, 200, event)
@@ -93,6 +89,10 @@ func (h *Handler) CreateEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	event, err := h.store.Events.Create(r.Context(), e)
 	if err != nil {
+		h.logger.Error("error creating event", "err", err)
+		if writeForeignKeyError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "error creating event")
 		return
 	}
@@ -104,6 +104,7 @@ func (h *Handler) UpdateEvent(w http.ResponseWriter, r *http.Request) {
 	var id int
 	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
 		h.logger.Error("no id given in update event", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid event id")
 		return
 	}
 	var params database.EventParams
@@ -120,10 +121,14 @@ func (h *Handler) UpdateEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	err = h.store.Events.Update(r.Context(), c.ID, params)
 	if err != nil {
+		h.logger.Error("error updating event", "err", err)
+		if writeForeignKeyError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "error updating event")
 		return
 	}
-	writeResponse(w, http.StatusCreated)
+	writeResponse(w, http.StatusOK)
 }
 
 func (h *Handler) DeleteEvent(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +136,7 @@ func (h *Handler) DeleteEvent(w http.ResponseWriter, r *http.Request) {
 	var id int
 	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
 		h.logger.Error("no id given in delete event", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid event id")
 		return
 	}
 	var _, err = h.store.Events.GetById(r.Context(), id)
@@ -143,5 +149,5 @@ func (h *Handler) DeleteEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "error deleting event")
 		return
 	}
-	writeResponse(w, http.StatusOK)
+	writeNoContent(w)
 }

@@ -25,6 +25,14 @@ func (h *Handler) GetChildren(w http.ResponseWriter, r *http.Request) {
 		}
 		params.UserID = new(int64(userID))
 	}
+	if q.Has("family_id") {
+		familyID, err := strconv.ParseInt(q.Get("family_id"), 10, 64)
+		if err != nil {
+			http.Error(w, "invalid family_id", http.StatusBadRequest)
+			return
+		}
+		params.FamilyID = new(familyID)
+	}
 
 	children, err := h.store.Children.GetManyByParams(r.Context(),
 		params)
@@ -41,11 +49,13 @@ func (h *Handler) GetChild(w http.ResponseWriter, r *http.Request) {
 	var id int
 	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
 		h.logger.Error("no id given in get child", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid child id")
 		return
 	}
 	child, err := h.store.Children.GetById(r.Context(), id)
 	if err != nil {
 		h.logger.Error("child not found", "err", err)
+		writeError(w, http.StatusNotFound, "child not found")
 		return
 	}
 	writeJSON(w, 200, child)
@@ -59,6 +69,10 @@ func (h *Handler) CreateChild(w http.ResponseWriter, r *http.Request) {
 	}
 	child, err := h.store.Children.Create(r.Context(), c)
 	if err != nil {
+		h.logger.Error("error creating child", "err", err)
+		if writeForeignKeyError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "error creating child")
 		return
 	}
@@ -70,6 +84,7 @@ func (h *Handler) UpdateChild(w http.ResponseWriter, r *http.Request) {
 	var id int
 	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
 		h.logger.Error("no id given in update child", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid child id")
 		return
 	}
 	var params database.ChildParams
@@ -86,10 +101,14 @@ func (h *Handler) UpdateChild(w http.ResponseWriter, r *http.Request) {
 	}
 	err = h.store.Children.Update(r.Context(), c.ID, params)
 	if err != nil {
+		h.logger.Error("error updating child", "err", err)
+		if writeForeignKeyError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "error updating child")
 		return
 	}
-	writeResponse(w, http.StatusCreated)
+	writeResponse(w, http.StatusOK)
 }
 
 func (h *Handler) DeleteChild(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +116,7 @@ func (h *Handler) DeleteChild(w http.ResponseWriter, r *http.Request) {
 	var id int
 	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
 		h.logger.Error("no id given in delete child", "err", err)
+		writeError(w, http.StatusBadRequest, "invalid child id")
 		return
 	}
 	var _, err = h.store.Children.GetById(r.Context(), id)
@@ -109,5 +129,5 @@ func (h *Handler) DeleteChild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "error deleting child")
 		return
 	}
-	writeResponse(w, http.StatusOK)
+	writeNoContent(w)
 }
