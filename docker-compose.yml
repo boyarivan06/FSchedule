@@ -3,6 +3,9 @@ services:
     image: postgres:16-alpine
     container_name: fschedule_db
     restart: unless-stopped
+    ports:
+      # Только для подключения с этой машины (GoLand, psql и т.п.)
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
     environment:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
@@ -19,33 +22,53 @@ services:
 
   app:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     container_name: fschedule_app
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      # 8080 на хосте может быть занят другим проектом — по умолчанию 8081.
+      # Внутри docker-сети backend всегда доступен как app:8080.
+      - "${APP_HOST_PORT:-8081}:8080"
     environment:
       DATABASE_URL: "postgres://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}?sslmode=disable"
       APP_PORT: "8080"
+      JWT_SECRET: "${JWT_SECRET:-fschedule-dev-secret}"
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - fschedule_net
+
   migrate:
     image: migrate/migrate
     depends_on:
       db:
         condition: service_healthy
     volumes:
-      - ./migrations:/migrations
+      - ./backend/migrations:/migrations
     command: >
       -path=/migrations
       -database postgres://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}?sslmode=disable
       up
     networks:
       - fschedule_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: fschedule_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - app
+    networks:
+      - fschedule_net
+
 volumes:
   pgdata:
 
