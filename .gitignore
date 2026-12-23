@@ -2,3 +2,5 @@
 FSchedule
 .env
 __*
+node_modules/
+frontend/dist/
