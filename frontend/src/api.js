@@ -1,41 +1,28 @@
-import { appState, pushLog } from './store'
-
-// По умолчанию используется относительный путь: в dev его проксирует Vite,
-// в docker-сборке — nginx. Абсолютный URL можно задать через VITE_API_BASE.
 export const API_BASE = (import.meta.env.VITE_API_BASE || '/api/v1').replace(/\/+$/, '')
 
-export async function apiRequest(method, path, { query, body } = {}) {
-  let url = API_BASE + path
-  if (query) {
-    const params = new URLSearchParams()
-    for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== null && value !== '') {
-        params.set(key, String(value))
-      }
-    }
-    const qs = params.toString()
-    if (qs) url += '?' + qs
-  }
+let token = localStorage.getItem('fs_token') || ''
 
-  const started = performance.now()
-  const baseEntry = {
-    method,
-    path: url,
-    requestBody: body === undefined ? null : body,
-    time: new Date().toISOString(),
-  }
+export function getToken() {
+  return token
+}
 
+export function setAuthToken(value) {
+  token = value || ''
+  if (token) localStorage.setItem('fs_token', token)
+  else localStorage.removeItem('fs_token')
+}
+
+export async function apiRequest(method, path, body) {
   try {
-    const init = {
-      method,
-      headers: { Accept: 'application/json' },
-    }
-    if (body !== undefined) {
-      init.headers['Content-Type'] = 'application/json'
-      init.body = JSON.stringify(body)
-    }
+    const headers = { Accept: 'application/json' }
+    if (token) headers.Authorization = 'Bearer ' + token
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
 
-    const response = await fetch(url, init)
+    const response = await fetch(API_BASE + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
     const text = await response.text()
     let data = null
     if (text) {
@@ -45,37 +32,17 @@ export async function apiRequest(method, path, { query, body } = {}) {
         data = text
       }
     }
-
-    const result = {
-      ok: response.ok,
-      status: response.status,
-      data,
-      durationMs: Math.round(performance.now() - started),
-    }
-    pushLog({ ...baseEntry, ...result })
-    appState.apiOnline = true
-    return result
+    return { ok: response.ok, status: response.status, data }
   } catch (error) {
-    const result = {
-      ok: false,
-      status: 0,
-      data: null,
-      durationMs: Math.round(performance.now() - started),
-      error: error?.message || 'Сетевая ошибка',
-    }
-    pushLog({ ...baseEntry, ...result })
-    appState.apiOnline = false
-    return result
+    return { ok: false, status: 0, data: null, error: error?.message || 'Сетевая ошибка' }
   }
 }
 
 export function errorMessage(result) {
   if (result.error) return result.error
-  const data = result.data
-  if (data && typeof data === 'object' && !Array.isArray(data)) {
-    if (typeof data.error === 'string' && data.error) return data.error
-    if (typeof data.message === 'string' && data.message) return data.message
+  if (result.data && typeof result.data === 'object' && typeof result.data.error === 'string') {
+    return result.data.error
   }
-  if (typeof data === 'string' && data.trim()) return data.trim()
+  if (typeof result.data === 'string' && result.data.trim()) return result.data.trim()
   return `HTTP ${result.status}`
 }

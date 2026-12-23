@@ -1,137 +1,142 @@
 openapi: 3.0.3
 info:
   title: FSchedule API
-  version: 1.0.2
+  version: 2.0.0
   description: |
-    REST API для управления пользователями, детьми, событиями и семьями.
-
-    **Семантика списков:** фильтры работают по точному совпадению (`=`),
-    не по подстроке.
-
+    REST API семейного расписания. Все эндпоинты /api/v1, кроме /auth/register и /auth/login,
+    требуют JWT в заголовке Authorization: Bearer <token>. Пользователь видит только свою
+    семью (где он администратор), её детей и их события.
 servers:
-  - url: http://localhost:8080
-    description: Локальный сервер
-
+  - url: http://localhost:8081/api/v1
+security:
+  - bearerAuth: []
 tags:
-  - name: users
-  - name: children
+  - name: auth
   - name: families
+  - name: children
   - name: events
 
 paths:
-  # ================= USERS =================
-  /api/v1/users:
-    get:
-      tags: [users]
-      summary: Список пользователей по фильтрам
-      description: |
-        Возвращает пользователей, удовлетворяющих точному совпадению фильтров.
-        Если фильтр не передан — возвращаются все пользователи.
-      operationId: getUsers
-      parameters:
-        - in: query
-          name: username
-          description: Точное совпадение username
-          schema: { type: string, example: "alice" }
+  /auth/register:
+    post:
+      tags: [auth]
+      security: []
+      summary: Регистрация пользователя
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthRequest' }
+      responses:
+        '201':
+          description: Пользователь создан, возвращены JWT и пользователь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { description: Username уже занят }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      security: []
+      summary: Вход по username и password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthRequest' }
       responses:
         '200':
-          description: Список пользователей
+          description: JWT и пользователь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /families:
+    get:
+      tags: [families]
+      summary: Семья текущего пользователя
+      description: Возвращает массив из одной семьи или пустой массив.
+      responses:
+        '200':
+          description: Семья пользователя
           content:
             application/json:
               schema:
                 type: array
-                items: { $ref: '#/components/schemas/User' }
-        '500': { $ref: '#/components/responses/ServerError' }
-
+                items: { $ref: '#/components/schemas/Family' }
+        '401': { $ref: '#/components/responses/Error' }
     post:
-      tags: [users]
-      summary: Создать пользователя
-      description: 'Тело — {"username": "..."}; для совместимости поддерживается query-параметр username.'
-      operationId: createUser
+      tags: [families]
+      summary: Создать семью
+      description: Только одну семью на пользователя-администратора.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/UserInput' }
+            schema: { $ref: '#/components/schemas/FamilyInput' }
       responses:
         '201':
-          description: Пользователь создан. В теле — созданный пользователь.
+          description: Семья создана
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/User' }
-          headers:
-            Location:
-              schema: { type: string, example: /api/v1/users/1 }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '500': { $ref: '#/components/responses/ServerError' }
+              schema: { $ref: '#/components/schemas/Family' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { description: Семья уже существует }
 
-  /api/v1/users/{id}:
+  /families/{id}:
     parameters:
-      - $ref: '#/components/parameters/IdPath'
+      - $ref: '#/components/parameters/Id'
     get:
-      tags: [users]
-      summary: Получить пользователя по ID
-      operationId: getUser
+      tags: [families]
+      summary: Получить свою семью
       responses:
         '200':
-          description: Пользователь найден
+          description: Семья
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/User' }
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: { $ref: '#/components/schemas/Family' }
+        '404': { $ref: '#/components/responses/Error' }
     patch:
-      tags: [users]
-      summary: Частично обновить пользователя
-      description: Поля с `null`/отсутствующие не изменяются (PATCH-семантика).
-      operationId: updateUser
+      tags: [families]
+      summary: Переименовать свою семью
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/UserParams' }
+            schema: { $ref: '#/components/schemas/FamilyInput' }
       responses:
-        '200': { description: Пользователь обновлён (или no-op при пустом теле) }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '200': { description: Семья изменена }
+        '404': { $ref: '#/components/responses/Error' }
     delete:
-      tags: [users]
-      summary: Удалить пользователя
-      operationId: deleteUser
+      tags: [families]
+      summary: Удалить свою семью (каскадно удаляет детей и их события)
       responses:
-        '204': { description: Пользователь удалён }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '204': { description: Семья удалена }
+        '404': { $ref: '#/components/responses/Error' }
 
-  # ================= CHILDREN =================
-  /api/v1/children:
+  /children:
     get:
       tags: [children]
-      summary: Список детей по фильтрам
-      description: Возвращает детей по точному совпадению фильтров.
-      operationId: getChildren
+      summary: Дети своей семьи
       parameters:
         - in: query
           name: name
-          schema: { type: string, example: "Маша" }
-        - in: query
-          name: user_id
-          schema: { type: integer, format: int64, example: 1 }
-        - in: query
-          name: family_id
-          schema: { type: integer, format: int64, example: 1 }
+          schema: { type: string }
       responses:
         '200':
-          description: Список детей
+          description: Дети
           content:
             application/json:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Child' }
-        '500': { $ref: '#/components/responses/ServerError' }
-
     post:
       tags: [children]
-      summary: Создать ребёнка
-      operationId: createChild
+      summary: Добавить ребёнка в свою семью
+      description: user_id и family_id назначаются сервером из JWT; передавать их не нужно.
       requestBody:
         required: true
         content:
@@ -140,84 +145,64 @@ paths:
       responses:
         '201':
           description: Ребёнок создан
-          headers:
-            Location:
-              schema: { type: string, example: /api/v1/children/10 }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '500': { $ref: '#/components/responses/ServerError' }
-
-  /api/v1/children/{id}:
-    parameters:
-      - $ref: '#/components/parameters/IdPath'
-    get:
-      tags: [children]
-      summary: Получить ребёнка по ID
-      operationId: getChild
-      responses:
-        '200':
-          description: Ребёнок найден
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Child' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /children/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [children]
+      summary: Ребёнок своей семьи
+      responses:
+        '200':
+          description: Ребёнок
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Child' }
+        '404': { $ref: '#/components/responses/Error' }
     patch:
       tags: [children]
-      summary: Частично обновить ребёнка
-      operationId: updateChild
+      summary: Изменить имя ребёнка
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ChildParams' }
+            schema: { $ref: '#/components/schemas/ChildUpdate' }
       responses:
-        '200': { description: Ребёнок обновлён (или no-op) }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '200': { description: Ребёнок изменён }
+        '404': { $ref: '#/components/responses/Error' }
     delete:
       tags: [children]
       summary: Удалить ребёнка
-      operationId: deleteChild
       responses:
         '204': { description: Ребёнок удалён }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '404': { $ref: '#/components/responses/Error' }
 
-  # ================= EVENTS =================
-  /api/v1/events:
+  /events:
     get:
       tags: [events]
-      summary: Список событий по фильтрам
-      description: Возвращает события по точному совпадению фильтров. Без фильтров — все события.
-      operationId: getEvents
+      summary: События детей своей семьи
       parameters:
-        - in: query
-          name: child_id
-          schema: { type: integer, format: int64, example: 10 }
-        - in: query
-          name: name
-          schema: { type: string, example: "День рождения" }
-        - in: query
-          name: repeat
-          schema: { type: integer, format: int64, enum: [0, 1, 2, 3, 4] }
-        - in: query
-          name: start_at
-          schema: { type: string, format: date-time }
-        - in: query
-          name: end_at
-          schema: { type: string, format: date-time }
+        - { in: query, name: name, schema: { type: string } }
+        - { in: query, name: child_id, schema: { type: integer, format: int64 } }
+        - { in: query, name: repeat, schema: { type: integer, enum: [0, 1, 2, 3, 4] } }
+        - { in: query, name: start_at, schema: { type: string, format: date-time } }
+        - { in: query, name: end_at, schema: { type: string, format: date-time } }
       responses:
         '200':
-          description: Список событий
+          description: События (чужие события не возвращаются)
           content:
             application/json:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Event' }
-        '500': { $ref: '#/components/responses/ServerError' }
-
+        '400': { $ref: '#/components/responses/Error' }
     post:
       tags: [events]
       summary: Создать событие
-      operationId: createEvent
       requestBody:
         required: true
         content:
@@ -226,277 +211,138 @@ paths:
       responses:
         '201':
           description: Событие создано
-          headers:
-            Location:
-              schema: { type: string, example: /api/v1/events/100 }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '500': { $ref: '#/components/responses/ServerError' }
-
-  /api/v1/events/{id}:
-    parameters:
-      - $ref: '#/components/parameters/IdPath'
-    get:
-      tags: [events]
-      summary: Получить событие по ID
-      operationId: getEvent
-      responses:
-        '200':
-          description: Событие найдено
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Event' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /events/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [events]
+      summary: Событие своей семьи
+      responses:
+        '200':
+          description: Событие
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '404': { $ref: '#/components/responses/Error' }
     patch:
       tags: [events]
-      summary: Частично обновить событие
-      operationId: updateEvent
+      summary: Частично изменить событие
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/EventParams' }
+            schema: { $ref: '#/components/schemas/EventUpdate' }
       responses:
-        '200': { description: Событие обновлено (или no-op) }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '200': { description: Событие изменено }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
     delete:
       tags: [events]
       summary: Удалить событие
-      operationId: deleteEvent
       responses:
         '204': { description: Событие удалено }
-        '404': { $ref: '#/components/responses/NotFound' }
-
-  # ================= FAMILIES =================
-  /api/v1/families:
-    get:
-      tags: [families]
-      summary: Список семей по фильтрам
-      description: Возвращает семьи по точному совпадению фильтров. Без фильтров — все семьи.
-      operationId: getFamilies
-      parameters:
-        - in: query
-          name: name
-          schema: { type: string, example: "Ивановы" }
-        - in: query
-          name: admin_id
-          schema: { type: integer, format: int64, example: 1 }
-      responses:
-        '200':
-          description: Список семей
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Family' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '500': { $ref: '#/components/responses/ServerError' }
-
-    post:
-      tags: [families]
-      summary: Создать семью
-      operationId: createFamily
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/FamilyInput' }
-      responses:
-        '201':
-          description: Семья создана. В теле — созданная семья.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Family' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '500': { $ref: '#/components/responses/ServerError' }
-
-  /api/v1/families/{id}:
-    parameters:
-      - $ref: '#/components/parameters/IdPath'
-    get:
-      tags: [families]
-      summary: Получить семью по ID
-      operationId: getFamily
-      responses:
-        '200':
-          description: Семья найдена
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Family' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
-    patch:
-      tags: [families]
-      summary: Частично обновить семью
-      operationId: updateFamily
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/FamilyParams' }
-      responses:
-        '200': { description: Семья обновлена (или no-op) }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '500': { $ref: '#/components/responses/ServerError' }
-    delete:
-      tags: [families]
-      summary: Удалить семью
-      description: Удаление семьи удаляет её детей (ON DELETE CASCADE) и их события.
-      operationId: deleteFamily
-      responses:
-        '204': { description: Семья удалена }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '404': { $ref: '#/components/responses/Error' }
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
-    IdPath:
+    Id:
       in: path
       name: id
       required: true
-      schema:
-        type: integer
-        format: int64
-        minimum: 1
-        example: 10
-
+      schema: { type: integer, format: int64, minimum: 1 }
+  responses:
+    Error:
+      description: Ошибка (например 401 unauthorized, 404 not found)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
   schemas:
-    # ---------- USERS ----------
-    User:
-      type: object
-      required: [id, username]
-      properties:
-        id:       { type: integer, format: int64, example: 1 }
-        username: { type: string, example: "alice" }
-
-    # Тело для POST — обязательное поле.
-    UserInput:
-      type: object
-      required: [username]
-      properties:
-        username: { type: string, minLength: 1, maxLength: 100, example: "alice" }
-
-    # Тело для PATCH — все поля опциональны (nil = «не менять»).
-    UserParams:
-      type: object
-      description: Частичное обновление. Отсутствующие поля не изменяются.
-      properties:
-        username: { type: string, minLength: 1, maxLength: 100, example: "alice" }
-
-    # ---------- CHILDREN ----------
-    Child:
-      type: object
-      required: [id, name, user_id, family_id]
-      properties:
-        id:      { type: integer, format: int64, example: 10 }
-        name:    { type: string, example: "Маша" }
-        user_id: { type: integer, format: int64, example: 1 }
-        family_id: { type: integer, format: int64, nullable: true, description: "Необязателен; 0 в ответе означает отсутствие семьи (NULL в БД).", example: 1 }
-
-    ChildInput:
-      type: object
-      required: [name, user_id]
-      properties:
-        name:    { type: string, minLength: 1, maxLength: 100, example: "Маша" }
-        user_id: { type: integer, format: int64, example: 1 }
-        family_id: { type: integer, format: int64, nullable: true, description: "Необязателен; 0 в ответе означает отсутствие семьи (NULL в БД).", example: 1 }
-
-    ChildParams:
-      type: object
-      description: Частичное обновление. Отсутствующие поля не изменяются.
-      properties:
-        name:    { type: string, minLength: 1, maxLength: 100, example: "Маша" }
-        user_id: { type: integer, format: int64, example: 1 }
-        family_id: { type: integer, format: int64, nullable: true, description: "Необязателен; 0 в ответе означает отсутствие семьи (NULL в БД).", example: 1 }
-
-    # ---------- EVENTS ----------
-    Event:
-      type: object
-      required: [id, name, start_at, end_at, repeat, child_id]
-      properties:
-        id:       { type: integer, format: int64, example: 100 }
-        name:     { type: string, example: "День рождения" }
-        start_at: { type: string, format: date-time, example: "2026-10-13T09:00:00Z" }
-        end_at:   { type: string, format: date-time, example: "2026-10-13T11:00:00Z" }
-        repeat:
-          type: integer
-          format: int64
-          enum: [0, 1, 2, 3, 4]
-          description: |
-            * `0` — без повторения
-            * `1` — каждый год
-            * `2` — каждый месяц
-            * `3` — каждую неделю
-            * `4` — каждый день
-          example: 1
-        child_id: { type: integer, format: int64, example: 10 }
-
-    EventInput:
-      type: object
-      required: [name, start_at, end_at, repeat, child_id]
-      properties:
-        name:     { type: string, minLength: 1, maxLength: 200, example: "День рождения" }
-        start_at: { type: string, format: date-time, example: "2026-10-13T09:00:00Z" }
-        end_at:   { type: string, format: date-time, example: "2026-10-13T11:00:00Z" }
-        repeat:   { type: integer, format: int64, enum: [0, 1, 2, 3, 4], default: 0 }
-        child_id: { type: integer, format: int64, example: 10 }
-
-    EventParams:
-      type: object
-      description: |
-        Частичное обновление. Отсутствующие поля не изменяются.
-        В Go-структуре все поля — указатели (`*string`, `*time.Time`, `*int64`).
-      properties:
-        name:     { type: string, minLength: 1, maxLength: 200 }
-        start_at: { type: string, format: date-time }
-        end_at:   { type: string, format: date-time }
-        repeat:   { type: integer, format: int64, enum: [0, 1, 2, 3, 4] }
-        child_id: { type: integer, format: int64 }
-
-    # ---------- FAMILIES ----------
-    Family:
-      type: object
-      required: [id, name, admin_id]
-      properties:
-        id:       { type: integer, format: int64, example: 1 }
-        name:     { type: string, example: "Ивановы" }
-        admin_id: { type: integer, format: int64, example: 1 }
-
-    FamilyInput:
-      type: object
-      required: [name, admin_id]
-      properties:
-        name:     { type: string, minLength: 1, maxLength: 255, example: "Ивановы" }
-        admin_id: { type: integer, format: int64, example: 1 }
-
-    FamilyParams:
-      type: object
-      description: Частичное обновление. Отсутствующие поля не изменяются.
-      properties:
-        name:     { type: string, minLength: 1, maxLength: 255, example: "Петровы" }
-        admin_id: { type: integer, format: int64, example: 2 }
-
-    # ---------- COMMON ----------
     Error:
       type: object
       required: [error]
       properties:
-        error: { type: string, example: child not found }
-
-  responses:
-    BadRequest:
-      description: Некорректный запрос
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
-    NotFound:
-      description: Ресурс не найден
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
-    ServerError:
-      description: Внутренняя ошибка сервера
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+        error: { type: string }
+    AuthRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string, format: password }
+    User:
+      type: object
+      required: [id, username]
+      properties:
+        id: { type: integer, format: int64 }
+        username: { type: string }
+    AuthResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token: { type: string }
+        user: { $ref: '#/components/schemas/User' }
+    Family:
+      type: object
+      required: [id, name, admin_id]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        admin_id: { type: integer, format: int64 }
+    FamilyInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+    Child:
+      type: object
+      required: [id, name, user_id, family_id]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        user_id: { type: integer, format: int64 }
+        family_id: { type: integer, format: int64 }
+    ChildInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+    ChildUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+    Event:
+      type: object
+      required: [id, name, start_at, end_at, repeat, child_id]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        repeat: { type: integer, enum: [0, 1, 2, 3, 4] }
+        child_id: { type: integer, format: int64 }
+    EventInput:
+      type: object
+      required: [name, start_at, end_at, repeat, child_id]
+      properties:
+        name: { type: string }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        repeat: { type: integer, enum: [0, 1, 2, 3, 4] }
+        child_id: { type: integer, format: int64 }
+    EventUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        repeat: { type: integer, enum: [0, 1, 2, 3, 4] }
+        child_id: { type: integer, format: int64 }

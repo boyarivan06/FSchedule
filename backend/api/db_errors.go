@@ -7,6 +7,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
 // writeForeignKeyError превращает нарушение внешнего ключа PostgreSQL (SQLSTATE 23503)
 // в понятный ответ 400 вместо 500 и возвращает true, если ошибка была обработана.
 func writeForeignKeyError(w http.ResponseWriter, err error) bool {

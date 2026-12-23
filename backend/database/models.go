@@ -4,8 +4,9 @@ package database
 import "time"
 
 type User struct {
-	ID       int64  `database:"id" json:"id"`
-	Username string `database:"username" json:"username"`
+	ID           int64  `database:"id" json:"id"`
+	Username     string `database:"username" json:"username"`
+	PasswordHash string `database:"password_hash" json:"-"`
 }
 
 type Child struct {

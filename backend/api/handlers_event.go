@@ -1,93 +1,124 @@
 package api
 
 import (
-	"FSchedule/database"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
+	"FSchedule/database"
 	"github.com/go-chi/chi/v5"
 )
 
-func (h *Handler) GetEvents(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) parseEventFilters(r *http.Request) (database.EventParams, bool) {
 	var params database.EventParams
 	q := r.URL.Query()
 
 	if q.Has("name") {
 		params.Name = new(q.Get("name"))
 	}
-
 	if q.Has("start_at") {
 		t, err := time.Parse(time.RFC3339, q.Get("start_at"))
 		if err != nil {
-			http.Error(w, "invalid start_at", http.StatusBadRequest)
-			return
+			return params, false
 		}
 		params.StartAt = new(t)
 	}
-
 	if q.Has("end_at") {
 		t, err := time.Parse(time.RFC3339, q.Get("end_at"))
 		if err != nil {
-			http.Error(w, "invalid end_at", http.StatusBadRequest)
-			return
+			return params, false
 		}
 		params.EndAt = new(t)
 	}
-
 	if q.Has("repeat") {
 		v, err := strconv.ParseInt(q.Get("repeat"), 10, 64)
 		if err != nil {
-			http.Error(w, "invalid repeat", http.StatusBadRequest)
-			return
+			return params, false
 		}
 		params.Repeat = new(v)
 	}
-
 	if q.Has("child_id") {
 		v, err := strconv.ParseInt(q.Get("child_id"), 10, 64)
 		if err != nil {
-			http.Error(w, "invalid child_id", http.StatusBadRequest)
-			return
+			return params, false
 		}
 		params.ChildID = new(v)
 	}
+	return params, true
+}
 
-	events, err := h.store.Events.GetManyByParams(r.Context(),
-		params)
+func (h *Handler) GetEvents(w http.ResponseWriter, r *http.Request) {
+	params, ok := h.parseEventFilters(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid query parameter")
+		return
+	}
+	allowed, err := h.allowedChildIDs(r)
 	if err != nil {
+		h.logger.Error("error getting family children", "err", err)
 		writeError(w, http.StatusInternalServerError, "error getting events")
 		return
 	}
-	writeJSON(w, http.StatusOK, events)
+	if len(allowed) == 0 {
+		writeJSON(w, http.StatusOK, []database.Event{})
+		return
+	}
+	if params.ChildID != nil && !allowed[*params.ChildID] {
+		writeJSON(w, http.StatusOK, []database.Event{})
+		return
+	}
+
+	events, err := h.store.Events.GetManyByParams(r.Context(), params)
+	if err != nil {
+		h.logger.Error("error getting events", "err", err)
+		writeError(w, http.StatusInternalServerError, "error getting events")
+		return
+	}
+	filtered := make([]database.Event, 0, len(events))
+	for _, event := range events {
+		if allowed[event.ChildID] {
+			filtered = append(filtered, event)
+		}
+	}
+	writeJSON(w, http.StatusOK, filtered)
 }
 
 func (h *Handler) GetEvent(w http.ResponseWriter, r *http.Request) {
-	idStr := chi.URLParam(r, "id")
-	var id int
-	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
-		h.logger.Error("no id given in get event", "err", err)
+	id, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid event id")
 		return
 	}
-	event, err := h.store.Events.GetById(r.Context(), id)
+	allowed, err := h.allowedChildIDs(r)
 	if err != nil {
-		h.logger.Error("event not found", "err", err)
+		writeError(w, http.StatusInternalServerError, "error getting family children")
+		return
+	}
+	event, err := h.store.Events.GetById(r.Context(), id)
+	if err != nil || !allowed[event.ChildID] {
 		writeError(w, http.StatusNotFound, "event not found")
 		return
 	}
-	writeJSON(w, 200, event)
+	writeJSON(w, http.StatusOK, event)
 }
 
 func (h *Handler) CreateEvent(w http.ResponseWriter, r *http.Request) {
-	var e database.Event
-	if err := json.NewDecoder(r.Body).Decode(&e); err != nil {
+	var input database.Event
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	event, err := h.store.Events.Create(r.Context(), e)
+	allowed, err := h.allowedChildIDs(r)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error getting family children")
+		return
+	}
+	if !allowed[input.ChildID] {
+		writeError(w, http.StatusBadRequest, "child_id does not belong to your family")
+		return
+	}
+	event, err := h.store.Events.Create(r.Context(), input)
 	if err != nil {
 		h.logger.Error("error creating event", "err", err)
 		if writeForeignKeyError(w, err) {
@@ -100,27 +131,31 @@ func (h *Handler) CreateEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) UpdateEvent(w http.ResponseWriter, r *http.Request) {
-	idStr := chi.URLParam(r, "id")
-	var id int
-	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
-		h.logger.Error("no id given in update event", "err", err)
+	id, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid event id")
 		return
 	}
-	var params database.EventParams
-	err := json.NewDecoder(r.Body).Decode(&params)
+	allowed, err := h.allowedChildIDs(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		writeError(w, http.StatusInternalServerError, "error getting family children")
 		return
 	}
-	var c database.Event
-	c, err = h.store.Events.GetById(r.Context(), id)
-	if err != nil {
+	event, err := h.store.Events.GetById(r.Context(), id)
+	if err != nil || !allowed[event.ChildID] {
 		writeError(w, http.StatusNotFound, "no such event")
 		return
 	}
-	err = h.store.Events.Update(r.Context(), c.ID, params)
-	if err != nil {
+	var params database.EventParams
+	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if params.ChildID != nil && !allowed[*params.ChildID] {
+		writeError(w, http.StatusBadRequest, "child_id does not belong to your family")
+		return
+	}
+	if err := h.store.Events.Update(r.Context(), event.ID, params); err != nil {
 		h.logger.Error("error updating event", "err", err)
 		if writeForeignKeyError(w, err) {
 			return
@@ -132,20 +167,22 @@ func (h *Handler) UpdateEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) DeleteEvent(w http.ResponseWriter, r *http.Request) {
-	idStr := chi.URLParam(r, "id")
-	var id int
-	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
-		h.logger.Error("no id given in delete event", "err", err)
+	id, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid event id")
 		return
 	}
-	var _, err = h.store.Events.GetById(r.Context(), id)
+	allowed, err := h.allowedChildIDs(r)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error getting family children")
+		return
+	}
+	event, err := h.store.Events.GetById(r.Context(), id)
+	if err != nil || !allowed[event.ChildID] {
 		writeError(w, http.StatusNotFound, "no such event")
 		return
 	}
-	err = h.store.Events.Delete(r.Context(), int64(id))
-	if err != nil {
+	if err := h.store.Events.Delete(r.Context(), event.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "error deleting event")
 		return
 	}

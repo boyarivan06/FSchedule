@@ -3,6 +3,9 @@ services:
     image: postgres:16-alpine
     container_name: fschedule_db
     restart: unless-stopped
+    ports:
+      # Только для подключения с этой машины (GoLand, psql и т.п.)
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
     environment:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
@@ -30,6 +33,7 @@ services:
     environment:
       DATABASE_URL: "postgres://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}?sslmode=disable"
       APP_PORT: "8080"
+      JWT_SECRET: "${JWT_SECRET:-fschedule-dev-secret}"
     depends_on:
       db:
         condition: service_healthy

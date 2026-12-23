@@ -10,12 +10,8 @@ import (
 // а не от конкретного pgx-репозитория. В тестах вместо них подставляются моки.
 
 type userStore interface {
-	GetManyByParams(ctx context.Context, p database.UserParams) ([]database.User, error)
-	GetById(ctx context.Context, id int) (database.User, error)
 	GetByUsername(ctx context.Context, username string) (database.User, error)
 	Create(ctx context.Context, u database.User) (database.User, error)
-	Update(ctx context.Context, id int64, p database.UserParams) error
-	Delete(ctx context.Context, id int64) error
 }
 
 type childStore interface {
@@ -35,8 +31,7 @@ type eventStore interface {
 }
 
 type familyStore interface {
-	GetManyByParams(ctx context.Context, p database.FamilyParams) ([]database.Family, error)
-	GetById(ctx context.Context, id int) (database.Family, error)
+	GetByAdminID(ctx context.Context, adminID int64) (database.Family, error)
 	Create(ctx context.Context, f database.Family) (database.Family, error)
 	Update(ctx context.Context, id int64, p database.FamilyParams) error
 	Delete(ctx context.Context, id int64) error

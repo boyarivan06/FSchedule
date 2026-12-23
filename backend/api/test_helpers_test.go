@@ -12,20 +12,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const testUserID int64 = 1
+
 type testApp struct {
 	users    *mockUserStore
 	children *mockChildStore
 	events   *mockEventStore
 	families *mockFamilyStore
 	router   http.Handler
+	token    string
 }
 
 func newTestApp() *testApp {
+	token, err := generateToken(testUserID, "tester")
+	if err != nil {
+		panic(err)
+	}
 	app := &testApp{
 		users:    &mockUserStore{},
 		children: &mockChildStore{},
 		events:   &mockEventStore{},
 		families: &mockFamilyStore{},
+		token:    token,
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -53,6 +61,10 @@ func (a *testApp) assertExpectations(t *testing.T) {
 // request выполняет HTTP-запрос через настоящий роутер (с middleware),
 // не обращаясь к реальной БД: все репозитории подменены моками.
 func (a *testApp) request(method, target, body string) *httptest.ResponseRecorder {
+	return a.requestWithToken(method, target, body, a.token)
+}
+
+func (a *testApp) requestWithToken(method, target, body, token string) *httptest.ResponseRecorder {
 	var reader io.Reader = http.NoBody
 	if body != "" {
 		reader = strings.NewReader(body)
@@ -60,6 +72,9 @@ func (a *testApp) request(method, target, body string) *httptest.ResponseRecorde
 	req := httptest.NewRequest(method, target, reader)
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	rec := httptest.NewRecorder()
 	a.router.ServeHTTP(rec, req)

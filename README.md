@@ -1,158 +1,73 @@
 # FSchedule — семейное расписание
 
-Сервис для ведения общего и личного расписания членов семьи. В репозитории два приложения:
-REST API на Go и простая веб-панель на Vue 3 для ручной проверки этого API.
+REST API на Go и минимальный Vue 3 + Vite фронтенд для ведения расписания детей семьи.
 
-## Идея
+## Структура
 
-Практически все большие семьи используют для создания расписания обычные приложения
-наподобие Google Calendar или, того хуже, делают его в Excel. Данный проект призван упростить
-работу многодетным матерям и всем, исполняющим сходные функции. Функционал позволит как
-организовывать общее расписание большой семьи, так и вести личное каждому из её членов.
+- `backend/` — Go-сервис: chi, pgx/PostgreSQL, миграции golang-migrate, JWT.
+  - `api/auth.go` — регистрация, вход, проверка JWT;
+  - `api/access.go` — ограничение данных семьёй текущего администратора;
+  - `api/handlers_*.go` — HTTP-обработчики семей, детей и событий;
+  - `api/*_test.go` — endpoint-тесты с моками репозиториев;
+  - `api.yml` — OpenAPI-описание;
+  - `migrations/` — SQL-миграции, включая `000003_add_auth`;
+  - `Dockerfile`.
+- `frontend/` — Vue 3 + Vite:
+  - `src/App.vue` — вход/регистрация, расписание и управление семьёй;
+  - `src/schedule.js` — периоды месяц/неделя/день и разворачивание повторов;
+  - `src/api.js` — API-клиент с JWT в `Authorization: Bearer ...`;
+  - `Dockerfile`, `nginx.conf`.
+- `docker-compose.yml` — PostgreSQL, миграции, backend, frontend.
+- `.env.example` — пример переменных окружения.
 
-### Планирующийся функционал
-
-1. Добавление детей и взрослых в семейную группу (со специальными аккаунтами)
-2. Добавление события (урока, кружка, повторяющегося или нет) в расписание конкретного ребёнка
-3. Система будет формировать расписание в интерфейсе, файлы pdf и ics
-4. Каждому событию в расписании ребёнка будет при необходимости присваиваться свободный в это время взрослый, который будет отвозить и забирать ребёнка
-
-## Структура репозитория
-
-```
-.
-├── backend/                  # Go-сервис
-│   ├── api/                  # HTTP-обработчики, роутер, middleware
-│   ├── database/             # репозитории и модели (pgx)
-│   ├── migrations/           # SQL-миграции (golang-migrate)
-│   ├── api.yml               # OpenAPI-описание API
-│   ├── main.go               # точка входа
-│   ├── tokens.go             # JWT (пока не подключён к роутеру)
-│   ├── go.mod, go.sum
-│   └── Dockerfile
-├── frontend/                 # Vue 3 + Vite — панель проверки API
-│   ├── src/components/       # вкладки «Пользователи», «Дети», «Семьи», «События», «Журнал»
-│   ├── src/api.js            # fetch-клиент и журнал запросов
-│   ├── nginx.conf            # проксирование /api на backend в Docker
-│   ├── Dockerfile
-│   └── package.json
-├── docker-compose.yml        # db, migrate, app (backend), frontend
-├── .github/workflows/go.yml  # CI: backend + frontend
-└── .env.example              # пример переменных окружения
-```
-
-Go-модуль по-прежнему называется `FSchedule`, поэтому импорты `FSchedule/api` и
-`FSchedule/database` менять не пришлось. Все пути в `docker-compose.yml` и CI обновлены
-под новое расположение.
-
-## Запуск через Docker
+## Запуск
 
 ```bash
-cp .env.example .env    # при необходимости измените DB_USER, DB_PASSWORD, DB_NAME
+cp .env.example .env
 docker compose up -d --build
 ```
 
-После старта:
+- Веб-интерфейс: http://localhost:3000
+- API: http://localhost:8081/api/v1 (хост-порт задаётся `APP_HOST_PORT` в `.env`)
+- `JWT_SECRET` — секрет подписи токенов (обязательно замените в production).
+- Миграции применяются сервисом `migrate` перед запуском backend.
 
-| Сервис | Адрес |
-| --- | --- |
-| Веб-панель (frontend) | http://localhost:3000 |
-| REST API (backend) | http://localhost:8081/api/v1 |
+Локально: `cd backend && go run .` (нужен PostgreSQL и применённые миграции) и
+`cd frontend && npm ci && npm run dev` (Vite проксирует `/api` на `localhost:8080`).
 
-Сервис `migrate` накатывает миграции из `backend/migrations`, затем стартует `app`
-(собран из `backend/`). `frontend` — nginx: отдаёт собранный Vue и проксирует `/api` на
-`app:8080`.
+## Авторизация
 
-На хост API публикуется на порту `APP_HOST_PORT` (по умолчанию `8081`): порт `8080` на
-хосте часто занят другими сервисами. Если он свободен, задайте `APP_HOST_PORT=8080` в
-`.env` и перезапустите `docker compose up -d`. Внутри docker-сети backend всё равно
-слушает `8080`, поэтому фронтенд и nginx работают независимо от этого параметра.
-
-```bash
-docker compose down       # остановить
-docker compose down -v    # остановить и удалить данные PostgreSQL
+```http
+POST /api/v1/auth/register   {"username":"alice","password":"secret"}
+POST /api/v1/auth/login      {"username":"alice","password":"secret"}
 ```
 
-## Локальный запуск
+Оба возвращают `201`/`200` и JSON `{"token":"<jwt>","user":{"id":1,"username":"alice"}}`.
+Пароль хранится как bcrypt-хеш. Токен — HS256 JWT, срок действия 24 часа.
 
-### Backend
+Все остальные запросы `/api/v1/*` требуют заголовок
+`Authorization: Bearer <token>`; без него — `401`.
 
-Нужен запущенный PostgreSQL с применёнными миграциями из `backend/migrations`.
+Доступ ограничен семьёй, в которой текущий пользователь является администратором:
 
-```bash
-cd backend
-export DATABASE_URL="postgres://go_user:machine_banana@localhost:5432/f_schedule?sslmode=disable"
-go run .
-```
+- `GET /families` возвращает только его семью (или `[]`);
+- `POST /families {"name":"..."}` создаёт семью; вторая семья — `409`;
+- `children` и `events` возвращают/изменяют только детей и события его семьи;
+  `user_id`, `family_id` при создании ребёнка и `child_id` события проверяются на сервере;
+- чужой ресурс по ID отвечает `404`.
 
-Сервер слушает `:8080` (порт можно переопределить через `APP_PORT`). Если `DATABASE_URL`
-не задан, используется значение по умолчанию для локальной БД.
+## Основные запросы
 
-### Frontend
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Vite откроет http://localhost:5173 и проксирует `/api` на `http://localhost:8080`.
-Если backend запущен в Docker (хост-порт 8081), укажите
-`VITE_PROXY_TARGET=http://localhost:8081`. Переменные для dev-режима можно задать в
-`frontend/.env.local`:
-
-- `VITE_PROXY_TARGET` — куда проксировать `/api` (по умолчанию `http://localhost:8080`);
-- `VITE_API_BASE` — базовый путь API, если фронтенд обращается к нему напрямую
-  (по умолчанию `/api/v1`).
-
-Production-сборка: `npm run build` (результат в `frontend/dist`).
-
-## Что умеет frontend
-
-Простая панель для проверки работоспособности API без Postman/curl:
-
-- **Пользователи** — список (с точным фильтром `username`), получение по ID, создание,
-  переименование (PATCH) и удаление.
-- **Дети** — список с фильтрами `name`, `user_id`, `family_id`, получение по ID, создание,
-  изменение и удаление.
-- **Семьи** — список с фильтрами `name`, `admin_id`, получение по ID, создание,
-  переименование, смена администратора и удаление.
-- **События** — список с фильтрами `name`, `child_id`, `repeat`, получение по ID, создание
-  (дата/время вводятся в локальном формате и отправляются в RFC3339), изменение и удаление.
-  Коды `repeat`: `0` — без повторения, `1` — год, `2` — месяц, `3` — неделя, `4` — день.
-- **Журнал** — последние 100 запросов: метод, путь, статус, длительность, тело запроса и
-  ответа; ошибки показываются и на самой вкладке.
-- Индикатор доступности API в шапке.
-
-Типичный сценарий проверки: создать пользователя → создать семью с его `admin_id` →
-создать ребёнка с его `user_id` и `family_id` → создать событие с `child_id` →
-изменить/удалить сущности. Кнопка «Изменить» в строке таблицы заполняет форму
-редактирования.
-
-## API
-
-Базовый префикс — `/api/v1`. Подробное описание лежит в `backend/api.yml`.
-
-| Ресурс | Запросы |
-| --- | --- |
-| Пользователи | `GET /users?username=`, `GET /users/{id}`, `POST /users`, `PATCH /users/{id}`, `DELETE /users/{id}` |
-| Дети | `GET /children?name=&user_id=&family_id=`, `GET /children/{id}`, `POST /children`, `PATCH /children/{id}`, `DELETE /children/{id}` |
-| Семьи | `GET /families?name=&admin_id=`, `GET /families/{id}`, `POST /families`, `PATCH /families/{id}`, `DELETE /families/{id}` |
-| События | `GET /events?name=&child_id=&repeat=&start_at=&end_at=`, `GET /events/{id}`, `POST /events`, `PATCH /events/{id}`, `DELETE /events/{id}` |
-
-Примеры тел запросов:
-
-```json
-{ "username": "alice" }
-```
-
-```json
-{ "name": "Маша", "user_id": 1, "family_id": 1 }
-```
-
-```json
-{ "name": "Ивановы", "admin_id": 1 }
-```
+| Метод | Путь | Назначение |
+| --- | --- | --- |
+| POST | `/auth/register`, `/auth/login` | регистрация / JWT |
+| GET | `/families` | семья текущего администратора |
+| POST | `/families` | создать семью (только одну) |
+| GET, POST | `/children` | дети своей семьи / добавить ребёнка `{"name":"Маша"}` |
+| PATCH, DELETE | `/children/{id}` | переименовать / удалить ребёнка |
+| GET, POST | `/events` | события своей семьи / создать событие |
+| PATCH, DELETE | `/events/{id}` | изменить / удалить событие |
+| GET | `/events/{id}`, `/children/{id}` | получить запись по ID |
 
 ```json
 {
@@ -164,56 +79,48 @@ Production-сборка: `npm run build` (результат в `frontend/dist`)
 }
 ```
 
-`family_id` у ребёнка необязателен (сохраняется как `NULL`); он ссылается на семью из
-`/families`. `admin_id` семьи — ID пользователя-администратора. Удаление семьи каскадно
-удаляет её детей и их события. `POST /users` принимает
-`{"username": "..."}` в JSON-теле; для совместимости со старым кодом поддерживается и
-`?username=`. Фильтры списков — точное совпадение; без фильтров возвращаются все записи.
+`repeat`: `0` — нет, `1` — год, `2` — месяц, `3` — неделя, `4` — день.
+Фильтры `GET /events`: `name`, `child_id`, `repeat`, `start_at`, `end_at`.
+Подробности — в `backend/api.yml`.
 
-## Тесты и сборка
+## Frontend
+
+- вход и регистрация;
+- после входа — таблица расписания семьи на **месяц / неделю / день**
+  (с разворачиванием повторяющихся событий), навигация по датам;
+- создание единственной семьи, если её ещё нет;
+- добавление, переименование и удаление детей;
+- добавление, изменение и удаление событий.
+
+Токен хранится в `localStorage`; при `401` пользователь выходит на экран входа.
+
+## База данных (GoLand / psql)
+
+С этой машины PostgreSQL доступен на `127.0.0.1:5433` (порт задаёт `DB_HOST_PORT`,
+внутри Docker — `db:5432`). Для GoLand: окно Database → `+` → Data Source →
+PostgreSQL и параметры:
+
+- Host: `localhost`, Port: `5433`
+- User: `go_user`, Password: `machine_banana`, Database: `f_schedule`
+- JDBC URL: `jdbc:postgresql://localhost:5433/f_schedule`
+
+Затем Download missing driver files → Test Connection → OK. Таблицы — в схеме `public`.
+Быстро из терминала: `PGPASSWORD=machine_banana psql -h 127.0.0.1 -p 5433 -U go_user -d f_schedule`.
+
+## Тесты
 
 ```bash
 cd backend
-go build ./...
-go vet ./...
-go test ./api -count=1   # endpoint-тесты с моками, без БД и Docker
-go test ./...            # плюс тесты database на testcontainers
+go test ./api -count=1   # endpoint-тесты с моками, без БД/Docker
+go test ./...            # плюс database-тесты на testcontainers
 ```
 
-Endpoint-тесты лежат в `backend/api/handlers_*_test.go`. Они поднимают настоящий
-chi-роутер через `httptest` и подменяют репозитории моками (`backend/api/mock`) через
-интерфейсы из `backend/api/store.go`, поэтому не требуют PostgreSQL и Docker.
-
-Тесты `database` используют testcontainers, поэтому для полного `go test ./...` нужен
-запущенный Docker (скачается образ `postgres:16-alpine`).
+API-тесты поднимают настоящий chi-роутер через `httptest` и подменяют репозитории
+моками (`backend/api/mock`). Покрыты JWT register/login, middleware, ограничение данных
+семьёй, CRUD детей/событий/семьи. Database-тесты проверяют хеш пароля, уникальность
+семьи на администратора и остальные репозитории.
 
 ```bash
 cd frontend
-npm ci
 npm run build
 ```
-
-## Используемые библиотеки
-
-- **Backend:** chi (router), pgx (PostgreSQL), golang-migrate, testify + testcontainers (тесты),
-  golang-jwt (JWT, пока не подключён).
-- **Frontend:** Vue 3 (Composition API), Vite.
-
-## Примечания по изменениям
-
-При переносе сервиса в `backend/` попутно исправлены баги, мешавшие проверять API из
-интерфейса:
-
-- `main.go` читал `DATABASEq_URL` вместо `DATABASE_URL`, из-за чего Docker-запуск не
-  подключался к БД; добавлена поддержка `APP_PORT`.
-- добавлен обработчик `GET /api/v1/users` (был описан в `api.yml`, но не зарегистрирован
-  в роутере);
-- `GET /api/v1/events` без фильтров теперь возвращает все события, а не `400`;
-- `children.family_id` корректно читается при `NULL`, а ребёнка можно создать без семьи;
-  исправлен фильтр по `family_id`;
-- для несуществующих/некорректных ID возвращаются JSON-ошибки с `404`/`400`;
-- коды ответов `PATCH` (200) и `DELETE` (204) приведены к `api.yml`;
-- `POST /api/v1/users` дополнительно понимает JSON-тело из `api.yml`.
-- при нарушении внешнего ключа (`user_id`, `family_id`, `child_id`, `admin_id`) API
-  возвращает `400` с сообщением `... does not exist` вместо `500`;
-- во вкладке «Дети» `family_id` выбирается из списка существующих семей.

@@ -1,69 +1,79 @@
 package api
 
 import (
-	"FSchedule/database"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"FSchedule/database"
 	"github.com/go-chi/chi/v5"
 )
 
 func (h *Handler) GetFamilies(w http.ResponseWriter, r *http.Request) {
-	var params database.FamilyParams
-	q := r.URL.Query()
-
-	if q.Has("name") {
-		params.Name = new(q.Get("name"))
-	}
-	if q.Has("admin_id") {
-		adminID, err := strconv.ParseInt(q.Get("admin_id"), 10, 64)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid admin_id")
-			return
-		}
-		params.AdminId = new(adminID)
-	}
-
-	families, err := h.store.Families.GetManyByParams(r.Context(), params)
-	if err != nil {
-		h.logger.Error("error getting families", "err", err)
-		writeError(w, http.StatusInternalServerError, "error getting families")
+	family, err := h.store.Families.GetByAdminID(r.Context(), currentUserID(r))
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusOK, []database.Family{})
 		return
 	}
-	writeJSON(w, http.StatusOK, families)
+	if err != nil {
+		h.logger.Error("error getting family", "err", err)
+		writeError(w, http.StatusInternalServerError, "error getting family")
+		return
+	}
+	writeJSON(w, http.StatusOK, []database.Family{family})
 }
 
 func (h *Handler) GetFamily(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(chi.URLParam(r, "id"))
-	if err != nil {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid family id")
 		return
 	}
-	family, err := h.store.Families.GetById(r.Context(), id)
-	if err != nil {
-		h.logger.Error("family not found", "err", err)
+	family, err := h.store.Families.GetByAdminID(r.Context(), currentUserID(r))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && family.ID != id) {
 		writeError(w, http.StatusNotFound, "family not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error getting family")
 		return
 	}
 	writeJSON(w, http.StatusOK, family)
 }
 
 func (h *Handler) CreateFamily(w http.ResponseWriter, r *http.Request) {
-	var family database.Family
-	if err := json.NewDecoder(r.Body).Decode(&family); err != nil {
+	var input struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	family.Name = strings.TrimSpace(family.Name)
-	if family.Name == "" || family.AdminID == 0 {
-		writeError(w, http.StatusBadRequest, "name and admin_id are required")
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	created, err := h.store.Families.Create(r.Context(), family)
+
+	uid := currentUserID(r)
+	if _, err := h.store.Families.GetByAdminID(r.Context(), uid); err == nil {
+		writeError(w, http.StatusConflict, "family already exists")
+		return
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "error checking family")
+		return
+	}
+
+	created, err := h.store.Families.Create(r.Context(), database.Family{Name: name, AdminID: uid})
 	if err != nil {
 		h.logger.Error("error creating family", "err", err)
+		if isUniqueViolation(err) {
+			writeError(w, http.StatusConflict, "family already exists")
+			return
+		}
 		if writeForeignKeyError(w, err) {
 			return
 		}
@@ -74,39 +84,35 @@ func (h *Handler) CreateFamily(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) UpdateFamily(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(chi.URLParam(r, "id"))
-	if err != nil {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid family id")
 		return
 	}
-	var params database.FamilyParams
-	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
-		return
-	}
-	family, err := h.store.Families.GetById(r.Context(), id)
-	if err != nil {
+	family, err := h.store.Families.GetByAdminID(r.Context(), currentUserID(r))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && family.ID != id) {
 		writeError(w, http.StatusNotFound, "no such family")
 		return
 	}
-	if params.Name != nil {
-		name := strings.TrimSpace(*params.Name)
-		if name == "" {
-			writeError(w, http.StatusBadRequest, "name cannot be empty")
-			return
-		}
-		params.Name = &name
-	}
-	if params.AdminId != nil && *params.AdminId == 0 {
-		writeError(w, http.StatusBadRequest, "admin_id is required")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error getting family")
 		return
 	}
 
-	if err := h.store.Families.Update(r.Context(), family.ID, params); err != nil {
+	var input struct {
+		Name *string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if input.Name == nil || strings.TrimSpace(*input.Name) == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	name := strings.TrimSpace(*input.Name)
+	if err := h.store.Families.Update(r.Context(), family.ID, database.FamilyParams{Name: &name}); err != nil {
 		h.logger.Error("error updating family", "err", err)
-		if writeForeignKeyError(w, err) {
-			return
-		}
 		writeError(w, http.StatusInternalServerError, "error updating family")
 		return
 	}
@@ -114,16 +120,21 @@ func (h *Handler) UpdateFamily(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) DeleteFamily(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(chi.URLParam(r, "id"))
-	if err != nil {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid family id")
 		return
 	}
-	if _, err := h.store.Families.GetById(r.Context(), id); err != nil {
+	family, err := h.store.Families.GetByAdminID(r.Context(), currentUserID(r))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && family.ID != id) {
 		writeError(w, http.StatusNotFound, "no such family")
 		return
 	}
-	if err := h.store.Families.Delete(r.Context(), int64(id)); err != nil {
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error getting family")
+		return
+	}
+	if err := h.store.Families.Delete(r.Context(), family.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "error deleting family")
 		return
 	}

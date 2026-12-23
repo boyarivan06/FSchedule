@@ -9,18 +9,6 @@ import (
 
 type mockUserStore struct{ mock.Mock }
 
-func (m *mockUserStore) GetManyByParams(ctx context.Context, p database.UserParams) ([]database.User, error) {
-	args := m.Called(ctx, p)
-	users, _ := args.Get(0).([]database.User)
-	return users, args.Error(1)
-}
-
-func (m *mockUserStore) GetById(ctx context.Context, id int) (database.User, error) {
-	args := m.Called(ctx, id)
-	user, _ := args.Get(0).(database.User)
-	return user, args.Error(1)
-}
-
 func (m *mockUserStore) GetByUsername(ctx context.Context, username string) (database.User, error) {
 	args := m.Called(ctx, username)
 	user, _ := args.Get(0).(database.User)
@@ -31,16 +19,6 @@ func (m *mockUserStore) Create(ctx context.Context, u database.User) (database.U
 	args := m.Called(ctx, u)
 	user, _ := args.Get(0).(database.User)
 	return user, args.Error(1)
-}
-
-func (m *mockUserStore) Update(ctx context.Context, id int64, p database.UserParams) error {
-	args := m.Called(ctx, id, p)
-	return args.Error(0)
-}
-
-func (m *mockUserStore) Delete(ctx context.Context, id int64) error {
-	args := m.Called(ctx, id)
-	return args.Error(0)
 }
 
 type mockChildStore struct{ mock.Mock }
@@ -105,14 +83,8 @@ func (m *mockEventStore) Delete(ctx context.Context, id int64) error {
 
 type mockFamilyStore struct{ mock.Mock }
 
-func (m *mockFamilyStore) GetManyByParams(ctx context.Context, p database.FamilyParams) ([]database.Family, error) {
-	args := m.Called(ctx, p)
-	families, _ := args.Get(0).([]database.Family)
-	return families, args.Error(1)
-}
-
-func (m *mockFamilyStore) GetById(ctx context.Context, id int) (database.Family, error) {
-	args := m.Called(ctx, id)
+func (m *mockFamilyStore) GetByAdminID(ctx context.Context, adminID int64) (database.Family, error) {
+	args := m.Called(ctx, adminID)
 	family, _ := args.Get(0).(database.Family)
 	return family, args.Error(1)
 }
